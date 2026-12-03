@@ -353,12 +353,18 @@ export default function WholesaleOrders() {
     setForm(f => ({ ...f, items: f.items.map((it, i) => i === idx ? { ...it, ...patch } : it) }));
   }
 
-  const orderLocked = !!editId && (editData?.status === "已出貨" || ((editData as any)?.deliveries?.length ?? 0) > 0);
+  const orderLocked = !!editId && editData?.status === "已出貨";
+  const hasDelivery = !!editId && ((editData as any)?.deliveries?.length ?? 0) > 0;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (isPending || orderLocked || (editId && !editData)) return;
     const startShipment = form.status === "已出貨";
+    if (hasDelivery && editId) {
+      if (startShipment) await openDeliveryFromOrder(editId, true);
+      else close_();
+      return;
+    }
     if (startShipment && !form.items.some(it => it.productName.trim())) {
       toast({ title: "請先新增出貨商品", variant: "destructive" });
       return;
@@ -573,7 +579,7 @@ export default function WholesaleOrders() {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 mt-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1 sm:col-span-2">
+                <div className={`space-y-1 sm:col-span-2 ${hasDelivery || orderLocked ? "pointer-events-none opacity-60" : ""}`} inert={hasDelivery || orderLocked}>
                   <Label>客戶</Label>
                   <Select value={form.customerId ? String(form.customerId) : "__none__"}
                     onValueChange={v => {
@@ -588,15 +594,15 @@ export default function WholesaleOrders() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1" inert={hasDelivery || orderLocked}>
                   <Label>訂單日期 *</Label>
                   <Input type="date" required value={form.orderDate} onChange={e => setForm(f => ({ ...f, orderDate: e.target.value }))} />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1" inert={hasDelivery || orderLocked}>
                   <Label>預計交貨日</Label>
                   <Input type="date" value={form.expectedDelivery} onChange={e => setForm(f => ({ ...f, expectedDelivery: e.target.value }))} />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1" inert={hasDelivery || orderLocked}>
                   <Label>業務</Label>
                   <Input value={form.salesperson} onChange={e => setForm(f => ({ ...f, salesperson: e.target.value }))} />
                 </div>
@@ -607,7 +613,9 @@ export default function WholesaleOrders() {
                     <SelectContent>{ORDER_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
                   </Select>
                   {orderLocked ? (
-                    <p className="text-xs text-muted-foreground">已有出貨紀錄或已出貨，請由配送／出貨單管理，不可直接變更訂單。</p>
+                    <p className="text-xs text-muted-foreground">已確認出貨，為避免庫存及帳款錯誤，不可直接變更狀態。</p>
+                  ) : hasDelivery ? (
+                    <p className="text-xs text-blue-700">已有配送單，仍可選擇已出貨並前往確認庫存；原訂單品項不會重建。</p>
                   ) : form.status === "已出貨" ? (
                     <p className="text-xs text-blue-700">儲存後直接設定配送及出貨商品；確認庫存出貨完成才會更新為已出貨。</p>
                   ) : null}
@@ -628,7 +636,7 @@ export default function WholesaleOrders() {
               )}
 
               {/* Items */}
-              <div>
+              <div inert={hasDelivery || orderLocked}>
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">商品明細</p>
                   <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs"
@@ -709,7 +717,7 @@ export default function WholesaleOrders() {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" inert={hasDelivery || orderLocked}>
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
@@ -737,7 +745,7 @@ export default function WholesaleOrders() {
 
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={close_}>取消</Button>
-                <Button type="submit" disabled={isPending || orderLocked || (!!editId && !editData)}>{isPending ? "儲存中…" : form.status === "已出貨" && !orderLocked ? "儲存並前往出貨" : editId ? "儲存" : "新增訂單"}</Button>
+                <Button type="submit" disabled={isPending || orderLocked || (!!editId && !editData)}>{isPending ? "儲存中…" : hasDelivery ? (form.status === "已出貨" ? "前往確認出貨" : "保留備貨中") : form.status === "已出貨" && !orderLocked ? "儲存並前往出貨" : editId ? "儲存" : "新增訂單"}</Button>
               </DialogFooter>
             </form>
           )}
