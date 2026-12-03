@@ -178,7 +178,7 @@ function fromData(d: any, customers?: any[]): OForm {
     notes: d.notes ?? "",
     taxRate: parseFloat(d.taxRate ?? "0"),
     shippingFee: parseFloat(d.shippingFee ?? "0"),
-    status: d.status ?? "備貨中",
+    status: d.status === "已出貨" ? "已出貨" : "備貨中",
     items: (d.items ?? []).map((it: any) => ({
       productId: it.productId ?? null,
       productName: it.productName ?? "",
@@ -353,8 +353,16 @@ export default function WholesaleOrders() {
     setForm(f => ({ ...f, items: f.items.map((it, i) => i === idx ? { ...it, ...patch } : it) }));
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  const orderLocked = !!editId && (editData?.status === "已出貨" || ((editData as any)?.deliveries?.length ?? 0) > 0);
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (isPending || orderLocked || (editId && !editData)) return;
+    const startShipment = form.status === "已出貨";
+    if (startShipment && !form.items.some(it => it.productName.trim())) {
+      toast({ title: "請先新增出貨商品", variant: "destructive" });
+      return;
+    }
     const payload: any = {
       customerId: form.customerId,
       customerName: form.customerName || undefined,
@@ -364,11 +372,18 @@ export default function WholesaleOrders() {
       notes: form.notes || undefined,
       taxRate: form.taxRate,
       shippingFee: form.shippingFee,
-      status: form.status,
+      // 已出貨是操作意圖，真正狀態由後端確認庫存出貨後更新。
+      status: "備貨中",
       items: form.items.filter(it => it.productName.trim()),
     };
-    if (editId) updateMut.mutate({ id: editId, data: payload });
-    else createMut.mutate({ data: payload });
+    try {
+      const saved = editId
+        ? await updateMut.mutateAsync({ id: editId, data: payload })
+        : await createMut.mutateAsync({ data: payload });
+      if (startShipment) await openDeliveryFromOrder(saved.id, true);
+    } catch (err: any) {
+      toast({ title: "訂單儲存失敗", description: err?.data?.error || err?.message, variant: "destructive" });
+    }
   }
 
   function openReceivable(order: any) {
@@ -587,10 +602,18 @@ export default function WholesaleOrders() {
                 </div>
                 <div className="space-y-1">
                   <Label>訂單狀態</Label>
-                  <Select value={form.status} onValueChange={v => setForm(f => ({ ...f, status: v }))}>
+                  <Select value={form.status} disabled={orderLocked || isPending} onValueChange={v => setForm(f => ({ ...f, status: v }))}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>{ORDER_STATUSES.filter(s=>s!=="已出貨" || editData?.status==="已出貨").map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
+                    <SelectContent>{ORDER_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
                   </Select>
+                  {orderLocked ? (
+                    <p className="text-xs text-muted-foreground">已有出貨紀錄或已出貨，請由配送／出貨單管理，不可直接變更訂單。</p>
+                  ) : form.status === "已出貨" ? (
+                    <p className="text-xs text-blue-700">儲存後直接設定配送及出貨商品；確認庫存出貨完成才會更新為已出貨。</p>
+                  ) : null}
+                  {editId && editData?.status && !ORDER_STATUSES.includes(editData.status) && (
+                    <p className="text-xs text-muted-foreground">原訂單狀態：{editData.status}（舊版）；儲存後統一為備貨中。</p>
+                  )}
                 </div>
               </div>
 
@@ -714,7 +737,7 @@ export default function WholesaleOrders() {
 
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={close_}>取消</Button>
-                <Button type="submit" disabled={isPending}>{editId ? "儲存" : "新增訂單"}</Button>
+                <Button type="submit" disabled={isPending || orderLocked || (!!editId && !editData)}>{isPending ? "儲存中…" : form.status === "已出貨" && !orderLocked ? "儲存並前往出貨" : editId ? "儲存" : "新增訂單"}</Button>
               </DialogFooter>
             </form>
           )}
@@ -938,7 +961,7 @@ export default function WholesaleOrders() {
           <DialogFooter>
             <Button variant="outline" onClick={() => { setEditingDelivery(null); setDeliveryOrder(null); }}>關閉</Button>
             <Button
-              disabled={deliverySaving || !deliveryOrder}
+              disabled={deliverySaving || !deliveryOrder || deliveryOrder.status === "已出貨"}
               onClick={async () => {
                 if (!deliveryOrder) return;
                 setDeliverySaving(true);
