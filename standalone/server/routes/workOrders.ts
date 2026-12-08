@@ -973,7 +973,7 @@ router.post("/work-orders/:workOrderId/progress", async (req, res): Promise<void
 });
 
 const ShipmentInput = z.object({requestId:z.string().uuid(),items:z.array(z.object({inventoryItemId:z.number().int().positive(),quantity:z.number().int().positive().max(100000)})).min(1).max(100)});
-const WholesaleSelection = z.object({selections:z.array(z.object({lineId:z.number().int().positive(),inventoryItemId:z.number().int().positive()})).max(100)});
+const WholesaleSelection = z.object({selections:z.array(z.object({lineId:z.number().int().positive(),inventoryItemId:z.number().int().positive().nullable(), mode:z.enum(["stock","direct"]).optional()})).max(100)});
 router.get("/work-orders/:id/stock-shipment", requireFeature("inventory"), async(req,res):Promise<void>=>{
   const id=Number(req.params.id); if (!Number.isInteger(id)||id<1) {res.status(400).json({error:"無效派工單"});return;}
   const [wo]=await db.select().from(workOrdersTable).where(eq(workOrdersTable.id,id));
@@ -1041,7 +1041,7 @@ router.post("/work-orders/:id/confirm-delivery", requireFeature("inventory"), as
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
   try {
     const parsed=WholesaleSelection.safeParse(req.body);
-    if(!parsed.success){res.status(400).json({error:"請選擇出貨庫存"});return;}
+    if(!parsed.success){res.status(400).json({error:"請選擇出貨方式"});return;}
     const [wo]=await db.select().from(workOrdersTable).where(eq(workOrdersTable.id,id));
     if(!wo){res.status(404).json({error:"找不到派工單"});return;}
     if(req.user && !(await assertWorkOrderDataAccess(req.user,wo)).ok){res.status(403).json({error:"無權限"});return;}

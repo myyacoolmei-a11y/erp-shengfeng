@@ -42,10 +42,11 @@ import {
   remainingAmount,
 } from "../../../shared/wholesalePaymentMath.ts";
 
-const ORDER_STATUSES = ["備貨中", "已出貨"];
+const ORDER_STATUSES = ["備貨中", "已出貨", "已取消"];
 const STATUS_COLORS: Record<string, string> = {
   "備貨中": "bg-amber-100 text-amber-700",
   "已出貨": "bg-indigo-100 text-indigo-700",
+  "已取消": "bg-gray-100 text-gray-600",
 };
 
 interface OItem {
@@ -397,7 +398,7 @@ export default function WholesaleOrders() {
   async function submitOrderPayment() {
     if (!receivableOrder) return;
     if (receivableOrder.status !== "已出貨") {
-      toast({ title: "請先確認出貨單的庫存出貨", variant: "destructive" });
+      toast({ title: "請先確認出貨單", variant: "destructive" });
       return;
     }
     if (!receivableOrder.customerId) {
@@ -510,6 +511,7 @@ export default function WholesaleOrders() {
                         variant="outline"
                         size="sm"
                         className="h-7 gap-1 text-xs"
+                        disabled={o.status === "已取消"}
                         onClick={() => void openDeliveryFromOrder(o.id)}
                       >
                         <Truck className="h-3 w-3" />建立出貨單
