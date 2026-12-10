@@ -7,6 +7,7 @@
  */
 
 export type ListEmployeesParams = {
+includeProfile?: boolean;
 position?: string;
 status?: string;
 };

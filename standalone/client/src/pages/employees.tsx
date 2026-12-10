@@ -1,3 +1,4 @@
+import { employeeProfileGroups, completedYears, todayTaipei, type EmployeeProfile } from "../../../shared/employeeProfile";
 import { splitPositions, samePersonKey } from "../../../shared/employeePositions";
 import { useState, useMemo } from "react";
 import { Link } from "wouter";
@@ -13,7 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogBody, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -150,8 +151,9 @@ export default function Employees() {
   const perfEnabled = periodMode !== "custom" || (customFrom.length > 0 && customTo.length > 0);
 
   const { user } = useAuth();
+  const canManage = hasRole(user, "owner", "super_admin", "admin");
   const payrollOwner = hasRole(user, "owner", "super_admin");
-  const { data: employees, isLoading } = useListEmployees({});
+  const { data: employees, isLoading } = useListEmployees(canManage ? { includeProfile: true } : {});
   const { data: performanceList, isError: performanceError, refetch: refreshPerformance } = useListEmployeesPerformance(perfParams, {
     query: { enabled: perfEnabled, refetchInterval: 30000, refetchOnMount: "always", refetchOnWindowFocus: "always" } as any,
   });
@@ -165,6 +167,7 @@ export default function Employees() {
 
   const createMutation = useCreateEmployee({
     mutation: {
+      onError: (error) => toast({ title: "儲存失敗", description: error instanceof Error ? error.message : "請重新確認資料", variant: "destructive" }),
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListEmployeesQueryKey() });
         invalidateStatistics(queryClient);
@@ -175,6 +178,7 @@ export default function Employees() {
   });
   const updateMutation = useUpdateEmployee({
     mutation: {
+      onError: (error) => toast({ title: "儲存失敗", description: error instanceof Error ? error.message : "請重新確認資料", variant: "destructive" }),
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListEmployeesQueryKey() });
         invalidateStatistics(queryClient);
@@ -185,8 +189,9 @@ export default function Employees() {
     },
   });
 
-  const emptyForm = { name: "", phone: "", position: "業務", status: "在職", notes: "" };
+  const emptyForm = { name: "", phone: "", position: "業務", status: "在職", notes: "", profile: {} as EmployeeProfile };
   const [form, setForm] = useState(emptyForm);
+  const [profileTab, setProfileTab] = useState("基本資料");
 
   const groupedEmployees = useMemo(() => {
     const groups = new Map<string, { employee: NonNullable<typeof employees>[number]; records: NonNullable<typeof employees>; positions: string[] }>();
@@ -215,12 +220,12 @@ export default function Employees() {
         <div>
           <h1 className="text-2xl font-bold">員工管理</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            管理員工職務、狀態與工作績效。
+            管理員工基本資料、任職狀態與工作績效。
           </p>
         </div>
-        <Button size="sm" onClick={() => { setForm(emptyForm); setShowCreate(true); }}>
+        {canManage && <Button size="sm" onClick={() => { setForm(emptyForm); setProfileTab("基本資料"); setShowCreate(true); }}>
           <Plus className="h-4 w-4 mr-1" />新增員工
-        </Button>
+        </Button>}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -324,16 +329,19 @@ export default function Employees() {
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5 flex gap-3 flex-wrap">
                       {e.phone && <span>{e.phone}</span>}
+                      {canManage && e.profile?.hireDate && <span>到職：{e.profile.hireDate} · 年資 {completedYears(e.profile.hireDate) ?? "—"} 年</span>}
+                      {canManage && e.profile?.birthDate?.slice(5,7) === todayTaipei().slice(5,7) && e.status === "在職" && <span className="text-amber-700">本月生日</span>}
                       {e.notes && <span className="truncate max-w-xs">{e.notes}</span>}
 
                     </div>
                     <PerformanceSummary perf={perfByEmployeeId.get(e.id)} />
                   </div>
-                  <div className="flex gap-1 ml-2">
+                  {canManage && <div className="flex gap-1 ml-2">
                     <Button
-                      variant="ghost" size="icon" className="h-7 w-7"
+                      variant="ghost" size="icon" className="h-7 w-7" title="編輯員工個人資料"
                       onClick={() => {
-                        setForm({ name: e.name, phone: e.phone ?? "", position: positions.join("、"), status: e.status, notes: e.notes ?? "" });
+                        setForm({ name: e.name, phone: e.phone ?? "", position: positions.join("、"), status: e.status, notes: e.notes ?? "", profile: { ...e.profile } });
+                        setProfileTab("基本資料");
                         setEditItem(e);
                       }}
                     >
@@ -347,7 +355,7 @@ export default function Employees() {
                         <UserX className="h-3.5 w-3.5" />
                       </Button>
                     )}
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
@@ -365,13 +373,14 @@ export default function Employees() {
 
       {[showCreate && "create", editItem && "edit"].filter(Boolean).map(mode => (
         <Dialog key={mode as string} open={true} onOpenChange={() => mode === "create" ? setShowCreate(false) : setEditItem(null)}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogContent className="w-[calc(100%-1rem)] max-w-3xl max-h-[90dvh]">
             <DialogHeader>
               <DialogTitle>{mode === "create" ? "新增員工" : "編輯員工"}</DialogTitle>
             </DialogHeader>
             <form
               onSubmit={e => {
                 e.preventDefault();
+                if (!form.name.trim()) { setProfileTab("基本資料"); toast({ title: "請填寫姓名", variant: "destructive" }); return; }
                 if (!splitPositions(form.position).length) {
                   toast({ title: "請至少選擇一個職位", variant: "destructive" });
                   return;
@@ -387,17 +396,23 @@ export default function Employees() {
                   updateMutation.mutate({ id: editItem.id, data: form });
                 }
               }}
-              className="space-y-3"
+              className="flex min-h-0 flex-1 flex-col"
             >
+              <div className="flex flex-wrap gap-1 border-b p-3 shrink-0">
+                {["基本資料", "任職資料", "保險與證照", ...(mode === "edit" ? ["工作績效"] : [])].map(tab => <Button key={tab} type="button" size="sm" variant={profileTab === tab ? "default" : "outline"} onClick={() => setProfileTab(tab)}>{tab}</Button>)}
+              </div>
+              <DialogBody className="space-y-4">
+              {profileTab === "基本資料" && <>
               <div className="space-y-1.5">
-                <Label>姓名 *</Label>
+                <Label>系統顯示姓名 *</Label>
                 <Input required value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
               </div>
               <div className="space-y-1.5">
-                <Label>電話</Label>
-                <Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
+                <Label>手機號碼</Label>
+                <Input type="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              </>}
+              {profileTab === "任職資料" && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label>職務</Label>
                   <div className="space-y-2 rounded-md border p-2">
@@ -426,12 +441,24 @@ export default function Employees() {
                     </SelectContent>
                   </Select>
                 </div>
-              </div>
-              <div className="space-y-1.5">
+              </div>}
+              {profileTab === "基本資料" && <div className="space-y-1.5">
                 <Label>備註</Label>
                 <Textarea rows={2} value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
-              </div>
-              {mode === "edit" && editPerformance && <PerformanceCards perf={editPerformance} />}
+              </div>}
+              {profileTab !== "工作績效" && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {employeeProfileGroups[profileTab as keyof typeof employeeProfileGroups]?.map(([key, label, type]) => (
+                  <div key={key} className={`space-y-1.5 ${key.endsWith("Address") || key === "trainingNotes" ? "sm:col-span-2" : ""}`}>
+                    <Label htmlFor={`employee-${key}`}>{label}</Label>
+                    <Input id={`employee-${key}`} type={type} value={form.profile[key] ?? ""} onChange={e => setForm(f => ({ ...f, profile: { ...f.profile, [key]: e.target.value } }))} />
+                    {key === "birthDate" && completedYears(form.profile.birthDate) !== null && <p className="text-xs text-muted-foreground">年齡：{completedYears(form.profile.birthDate)} 歲</p>}
+                    {key === "hireDate" && completedYears(form.profile.hireDate) !== null && <p className="text-xs text-muted-foreground">年資：{completedYears(form.profile.hireDate)} 年</p>}
+                  </div>
+                ))}
+              </div>}
+              {profileTab === "工作績效" && (editPerformance ? <PerformanceCards perf={editPerformance} /> : <p className="text-sm text-muted-foreground">尚無績效資料</p>)}
+              {profileTab === "保險與證照" && <p className="text-xs text-muted-foreground">薪資請使用原有員工薪資設定。私人資料僅限管理者查閱。</p>}
+              </DialogBody>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => mode === "create" ? setShowCreate(false) : setEditItem(null)}>取消</Button>
                 <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending}>儲存</Button>

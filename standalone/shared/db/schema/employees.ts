@@ -1,4 +1,5 @@
-import { pgTable, text, serial, timestamp } from "drizzle-orm/pg-core";
+import type { EmployeeProfile } from "../../employeeProfile";
+import { pgTable, text, serial, timestamp, integer, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -16,3 +17,8 @@ export const employeesTable = pgTable("employees", {
 export const insertEmployeeSchema = createInsertSchema(employeesTable).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsertEmployee = z.infer<typeof insertEmployeeSchema>;
 export type Employee = typeof employeesTable.$inferSelect;
+
+export const employeeProfilesTable = pgTable("employee_profiles", {
+  employeeId: integer("employee_id").primaryKey().references(() => employeesTable.id, { onDelete: "cascade" }),
+  profile: jsonb("profile").$type<EmployeeProfile>().notNull().default({}),
+});

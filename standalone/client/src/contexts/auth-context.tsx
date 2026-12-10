@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { setAuthTokenGetter, setOn401Handler } from "@workspace/api-client-react";
 import type { FeatureKey, DataPermission } from "../../../shared/userPermissions.ts";
@@ -100,20 +101,23 @@ function readStoredSession(): AuthUser | null {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(() => readStoredSession());
   const [isLoading, setIsLoading] = useState(true);
 
   const logout = useCallback(() => {
+    queryClient.clear();
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     setAuthTokenGetter(null);
     setOn401Handler(null);
     setUser(null);
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     setAuthTokenGetter(() => localStorage.getItem(TOKEN_KEY));
     setOn401Handler(() => {
+      queryClient.clear();
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
       setAuthTokenGetter(null);
@@ -155,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [queryClient]);
 
   const login = useCallback(async (username: string, password: string) => {
     const response = await fetch("/api/auth/login", {
@@ -168,10 +172,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error(data.error ?? "登入失敗");
     }
     const data = (await response.json()) as { token: string; user: AuthUser };
+    queryClient.clear();
     localStorage.setItem(TOKEN_KEY, data.token);
     localStorage.setItem(USER_KEY, JSON.stringify(data.user));
     setAuthTokenGetter(() => localStorage.getItem(TOKEN_KEY));
     setOn401Handler(() => {
+      queryClient.clear();
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
       setAuthTokenGetter(null);
@@ -179,7 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
     });
     setUser(data.user);
-  }, []);
+  }, [queryClient]);
 
   const updateUser = useCallback((updated: Partial<AuthUser>) => {
     setUser((prev) => {
