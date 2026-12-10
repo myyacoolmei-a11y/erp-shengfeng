@@ -18,6 +18,7 @@ const router: IRouter = Router();
 
 const READ_ROLES = ["super_admin", "owner", "admin", "sales", "distributor", "accountant", "engineer", "technician"];
 const WRITE_ROLES = ["super_admin", "owner", "admin"];
+const OWNER_ROLES = ["super_admin", "owner"];
 
 const profileSchema = z.object({
   legalName: z.string().trim().max(1000).optional(),
@@ -75,11 +76,14 @@ router.get("/employees", requireRole(...READ_ROLES), async (req, res): Promise<v
     .orderBy(employeesTable.name);
 
   res.setHeader("Cache-Control", "private, no-store");
-  const canReadProfile = req.query.includeProfile === "true" && !!req.user && effectiveRoles(req.user).some(role => WRITE_ROLES.includes(role));
+  const canManage = !!req.user && effectiveRoles(req.user).some(role => WRITE_ROLES.includes(role));
+  const canReadProfile = req.query.includeProfile === "true" && canManage;
+  if (req.query.includeProfile === "true" && !canManage) { res.status(403).json({error:"您沒有員工個資權限"}); return; }
   const profiles = canReadProfile ? await db.select().from(employeeProfilesTable) : [];
   const profilesById = new Map(profiles.map(row => [row.employeeId, row.profile]));
   res.json(employees.filter(e => !position || hasEmployeePosition(e.position, position)).map(e => ({
     ...e,
+    ...(!canManage ? { phone: null, notes: null } : {}),
     ...(canReadProfile ? { profile: profilesById.get(e.id) ?? {} } : {}),
     createdAt: e.createdAt instanceof Date ? e.createdAt.toISOString() : e.createdAt,
     updatedAt: e.updatedAt instanceof Date ? e.updatedAt.toISOString() : e.updatedAt,
@@ -130,6 +134,7 @@ router.post("/employees", requireRole(...WRITE_ROLES), async (req, res): Promise
     return;
   }
   const { profile, ...data } = parsed.data;
+  if (!effectiveRoles(req.user!).some(role=>OWNER_ROLES.includes(role)) && data.status && data.status !== "在職") {res.status(403).json({error:"僅老闆可設定任職狀態"}); return;}
   const employee = await db.transaction(async tx => {
     const [created] = await tx.insert(employeesTable).values(data).returning();
     if (profile) await tx.insert(employeeProfilesTable).values({ employeeId: created.id, profile });
@@ -155,6 +160,7 @@ router.get("/employees/:id", requireRole(...READ_ROLES), async (req, res): Promi
   const [profileRow] = canReadProfile ? await db.select().from(employeeProfilesTable).where(eq(employeeProfilesTable.employeeId, id)) : [];
   res.json({
     ...employee,
+    ...(!canReadProfile ? { phone: null, notes: null } : {}),
     ...(canReadProfile ? { profile: profileRow?.profile ?? {} } : {}),
     createdAt: employee.createdAt instanceof Date ? employee.createdAt.toISOString() : employee.createdAt,
     updatedAt: employee.updatedAt instanceof Date ? employee.updatedAt.toISOString() : employee.updatedAt,
@@ -172,6 +178,11 @@ router.patch("/employees/:id", requireRole(...WRITE_ROLES), async (req, res): Pr
     return;
   }
   const { profile, ...data } = parsed.data;
+  if (!effectiveRoles(req.user!).some(role=>OWNER_ROLES.includes(role)) && data.status !== undefined) {
+    const [existing] = await db.select({status: employeesTable.status}).from(employeesTable).where(eq(employeesTable.id,id));
+    if (existing && data.status !== existing.status) {res.status(403).json({error:"僅老闆可設定任職狀態"});return;}
+    delete data.status;
+  }
   const result = await db.transaction(async tx => {
     const [employee] = await tx.update(employeesTable).set({ ...data, updatedAt: new Date() }).where(eq(employeesTable.id, id)).returning();
     if (!employee) return null;
@@ -190,7 +201,7 @@ router.patch("/employees/:id", requireRole(...WRITE_ROLES), async (req, res): Pr
   });
 });
 
-router.delete("/employees/:id", requireRole(...WRITE_ROLES), async (req, res): Promise<void> => {
+router.delete("/employees/:id", requireRole(...OWNER_ROLES), async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }

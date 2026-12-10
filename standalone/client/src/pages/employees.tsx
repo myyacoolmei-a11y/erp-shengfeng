@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Plus, Pencil, UserX } from "lucide-react";
+import { Plus, Pencil, UserX, ContactRound } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 const POSITIONS = ["業務", "師傅技師", "行政", "會計", "老闆"];
@@ -138,6 +138,9 @@ export default function Employees() {
   const [customTo, setCustomTo] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
+  const [viewItem, setViewItem] = useState<any>(null);
+  const [viewTab, setViewTab] = useState("基本資料");
+  const [search, setSearch] = useState("");
   const [disableId, setDisableId] = useState<number | null>(null);
 
 
@@ -153,7 +156,7 @@ export default function Employees() {
   const { user } = useAuth();
   const canManage = hasRole(user, "owner", "super_admin", "admin");
   const payrollOwner = hasRole(user, "owner", "super_admin");
-  const { data: employees, isLoading } = useListEmployees(canManage ? { includeProfile: true } : {});
+  const { data: employees, isLoading } = useListEmployees(canManage ? { includeProfile: true } : {}, { query: { queryKey: [...getListEmployeesQueryKey(canManage ? { includeProfile: true } : {}), user?.id, canManage], staleTime: 0 } as any });
   const { data: performanceList, isError: performanceError, refetch: refreshPerformance } = useListEmployeesPerformance(perfParams, {
     query: { enabled: perfEnabled, refetchInterval: 30000, refetchOnMount: "always", refetchOnWindowFocus: "always" } as any,
   });
@@ -168,10 +171,11 @@ export default function Employees() {
   const createMutation = useCreateEmployee({
     mutation: {
       onError: (error) => toast({ title: "儲存失敗", description: error instanceof Error ? error.message : "請重新確認資料", variant: "destructive" }),
-      onSuccess: () => {
+      onSuccess: (saved) => {
         queryClient.invalidateQueries({ queryKey: getListEmployeesQueryKey() });
         invalidateStatistics(queryClient);
         setShowCreate(false);
+        setViewTab("基本資料"); setViewItem(saved);
         toast({ title: "員工已新增" });
       },
     },
@@ -179,9 +183,10 @@ export default function Employees() {
   const updateMutation = useUpdateEmployee({
     mutation: {
       onError: (error) => toast({ title: "儲存失敗", description: error instanceof Error ? error.message : "請重新確認資料", variant: "destructive" }),
-      onSuccess: () => {
+      onSuccess: (saved) => {
         queryClient.invalidateQueries({ queryKey: getListEmployeesQueryKey() });
         invalidateStatistics(queryClient);
+        if (editItem) { setViewTab("基本資料"); setViewItem(saved); }
         setEditItem(null);
         setDisableId(null);
         toast({ title: "員工資料已更新" });
@@ -211,7 +216,7 @@ export default function Employees() {
     return [...groups.values()];
   }, [employees]);
   const filtered = groupedEmployees.filter(
-    g => statusFilter === "全部" || g.records.some(e => e.status === statusFilter)
+    g => (statusFilter === "全部" || g.records.some(e => e.status === statusFilter)) && (!search.trim() || [g.employee.name, ...(canManage ? [g.employee.phone, g.employee.profile?.legalName, g.employee.profile?.employeeNo] : [])].some(v => v?.toLowerCase().includes(search.trim().toLowerCase())))
   );
 
   return (
@@ -232,6 +237,7 @@ export default function Employees() {
         {payrollOwner && <Link href="/employees/settings"><Button variant="outline">員工薪資設定</Button></Link>}
         {payrollOwner && <Link href="/employees/payroll"><Button variant="outline">每月薪資結算</Button></Link>}
       </div>
+      {canManage && <><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{[["在職人數", groupedEmployees.filter(g=>g.employee.status==="在職").length],["配合人員",groupedEmployees.filter(g=>g.employee.status==="配合").length],["本月生日",groupedEmployees.filter(g=>g.employee.status==="在職" && g.employee.profile?.birthDate?.slice(5,7)===todayTaipei().slice(5,7)).length],["資料未完整",groupedEmployees.filter(g=>g.employee.status==="在職" && (!g.employee.phone || !g.employee.profile?.birthDate || !g.employee.profile?.contactAddress || !g.employee.profile?.hireDate)).length]].map(([label,count])=><Card key={label}><CardContent className="p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="text-xl font-semibold">{count}</p></CardContent></Card>)}</div><Input placeholder="搜尋姓名、手機或員工編號" value={search} onChange={e=>setSearch(e.target.value)} /></>}
       <div className="flex gap-2 flex-wrap items-center">
         {["全部", "在職", "配合", "離職"].map(s => (
           <button
@@ -313,7 +319,7 @@ export default function Employees() {
                 <div key={e.id} className="px-4 py-4 flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-medium text-sm">{e.name}</span>
+                      {canManage ? <button className="font-medium text-sm hover:underline text-primary" onClick={()=>{setViewTab("基本資料");setViewItem(e);}}>{e.name}</button> : <span className="font-medium text-sm">{e.name}</span>}
                       {positions.map(position => (
                         <span key={position} className={`text-xs px-2 py-0.5 rounded font-medium ${POSITION_COLORS[position] ?? "bg-gray-100 text-gray-700"}`}>
                           {position}
@@ -328,15 +334,16 @@ export default function Employees() {
                       </span>
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5 flex gap-3 flex-wrap">
-                      {e.phone && <span>{e.phone}</span>}
+                      {canManage && e.phone && <span>{e.phone}</span>}
                       {canManage && e.profile?.hireDate && <span>到職：{e.profile.hireDate} · 年資 {completedYears(e.profile.hireDate) ?? "—"} 年</span>}
                       {canManage && e.profile?.birthDate?.slice(5,7) === todayTaipei().slice(5,7) && e.status === "在職" && <span className="text-amber-700">本月生日</span>}
-                      {e.notes && <span className="truncate max-w-xs">{e.notes}</span>}
+                      {canManage && e.notes && <span className="truncate max-w-xs">{e.notes}</span>}
 
                     </div>
                     <PerformanceSummary perf={perfByEmployeeId.get(e.id)} />
                   </div>
-                  {canManage && <div className="flex gap-1 ml-2">
+                  {canManage && <div className="flex flex-wrap justify-end gap-1 ml-2">
+                    <Button variant="outline" size="sm" onClick={()=>{setViewTab("基本資料");setViewItem(e);}}><ContactRound className="h-4 w-4 mr-1"/>個人檔案</Button>
                     <Button
                       variant="ghost" size="icon" className="h-7 w-7" title="編輯員工個人資料"
                       onClick={() => {
@@ -347,7 +354,7 @@ export default function Employees() {
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    {e.status !== "離職" && (
+                    {payrollOwner && e.status !== "離職" && (
                       <Button
                         variant="ghost" size="icon" className="h-7 w-7 text-orange-600 hover:text-orange-700"
                         title="標記為離職" onClick={() => setDisableId(e.id)}
@@ -371,7 +378,7 @@ export default function Employees() {
         </Card>
       )}
 
-      {[showCreate && "create", editItem && "edit"].filter(Boolean).map(mode => (
+      {canManage && [showCreate && "create", editItem && "edit"].filter(Boolean).map(mode => (
         <Dialog key={mode as string} open={true} onOpenChange={() => mode === "create" ? setShowCreate(false) : setEditItem(null)}>
           <DialogContent className="w-[calc(100%-1rem)] max-w-3xl max-h-[90dvh]">
             <DialogHeader>
@@ -432,7 +439,7 @@ export default function Employees() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>狀態</Label>
-                  <Select value={form.status} onValueChange={v => setForm(f => ({ ...f, status: v }))}>
+                  <Select disabled={!payrollOwner} value={form.status} onValueChange={v => setForm(f => ({ ...f, status: v }))}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="在職">在職</SelectItem>
@@ -450,7 +457,7 @@ export default function Employees() {
                 {employeeProfileGroups[profileTab as keyof typeof employeeProfileGroups]?.map(([key, label, type]) => (
                   <div key={key} className={`space-y-1.5 ${key.endsWith("Address") || key === "trainingNotes" ? "sm:col-span-2" : ""}`}>
                     <Label htmlFor={`employee-${key}`}>{label}</Label>
-                    <Input id={`employee-${key}`} type={type} value={form.profile[key] ?? ""} onChange={e => setForm(f => ({ ...f, profile: { ...f.profile, [key]: e.target.value } }))} />
+                    <Input id={`employee-${key}`} type={type === "date" && !form.profile[key] ? "text" : type} placeholder={type === "date" ? "YYYY-MM-DD（未填寫）" : undefined} onFocus={e => { if(type === "date") e.currentTarget.type = "date"; }} onBlur={e => { if(type === "date" && !e.currentTarget.value) e.currentTarget.type = "text"; }} value={form.profile[key] ?? ""} onChange={e => setForm(f => ({ ...f, profile: { ...f.profile, [key]: e.target.value } }))} />
                     {key === "birthDate" && completedYears(form.profile.birthDate) !== null && <p className="text-xs text-muted-foreground">年齡：{completedYears(form.profile.birthDate)} 歲</p>}
                     {key === "hireDate" && completedYears(form.profile.hireDate) !== null && <p className="text-xs text-muted-foreground">年資：{completedYears(form.profile.hireDate)} 年</p>}
                   </div>
@@ -468,7 +475,21 @@ export default function Employees() {
         </Dialog>
       ))}
 
-      <AlertDialog open={disableId !== null} onOpenChange={open => !open && setDisableId(null)}>
+      {canManage && viewItem && <Dialog open onOpenChange={open=>!open && setViewItem(null)}>
+        <DialogContent className="w-[calc(100%-1rem)] max-w-3xl max-h-[90dvh]">
+          <DialogHeader><DialogTitle>{viewItem.name} · 員工個人檔案</DialogTitle></DialogHeader>
+          <div className="flex flex-wrap gap-1 border-b p-3 shrink-0">{["基本資料","任職資料","保險與證照","工作績效"].map(tab=><Button key={tab} size="sm" variant={viewTab===tab?"default":"outline"} onClick={()=>setViewTab(tab)}>{tab}</Button>)}</div>
+          <DialogBody><div className="space-y-4">
+            {viewTab === "工作績效" ? (perfByEmployeeId.get(viewItem.id) ? <PerformanceCards perf={perfByEmployeeId.get(viewItem.id)!}/> : <p>尚無績效資料</p>) : <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[...(viewTab === "基本資料" ? [["系統顯示姓名",viewItem.name],["手機號碼",viewItem.phone],["年齡",completedYears(viewItem.profile?.birthDate) === null ? null : `${completedYears(viewItem.profile?.birthDate)} 歲`],["備註",viewItem.notes]] : viewTab === "任職資料" ? [["職務",viewItem.position],["在職狀態",viewItem.status],["年資",completedYears(viewItem.profile?.hireDate) === null ? null : `${completedYears(viewItem.profile?.hireDate)} 年`]] : []), ...(employeeProfileGroups[viewTab as keyof typeof employeeProfileGroups] ?? []).map(([key,label])=>[label,viewItem.profile?.[key]])].map(([label,value])=><div key={label} className="rounded-md border p-3 break-words"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-sm whitespace-pre-wrap">{value || "尚未填寫"}</dd></div>)}
+            </dl>}
+            {viewTab === "任職資料" && <Link href="/attendance"><Button variant="outline" onClick={()=>setViewItem(null)}>前往出勤管理</Button></Link>}
+            {viewTab === "保險與證照" && payrollOwner && <Link href="/employees/settings"><Button variant="outline" onClick={()=>setViewItem(null)}>前往薪資設定</Button></Link>}
+          </div></DialogBody>
+          <DialogFooter><Button variant="outline" onClick={()=>setViewItem(null)}>關閉</Button><Button onClick={()=>{setForm({name:viewItem.name,phone:viewItem.phone??"",position:viewItem.position,status:viewItem.status,notes:viewItem.notes??"",profile:{...viewItem.profile}});setProfileTab("基本資料");setEditItem(viewItem);setViewItem(null);}}>編輯資料</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>}
+      <AlertDialog open={payrollOwner && disableId !== null} onOpenChange={open => !open && setDisableId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>確認停用</AlertDialogTitle>
